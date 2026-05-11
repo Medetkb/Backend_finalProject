@@ -1,0 +1,214 @@
+================================================================================
+LEANSTOCK — SYSTEM ARCHITECTURE
+Version 1.0 | May 2026
+================================================================================
+
+1. TECH STACK TABLE
+================================================================================
+
+| Layer           | Technology          | Version  | Justification                          |
+|-----------------|---------------------|----------|----------------------------------------|
+| Runtime         | Node.js             | 20 LTS   | Single-threaded event loop handles     |
+|                 |                     |          | concurrent I/O (DB + Redis) without    |
+|                 |                     |          | OS thread overhead. Each warehouse     |
+|                 |                     |          | operation is I/O-bound, not CPU-bound. |
+| Framework       | Express.js          | 4.18     | Composable middleware chain maps       |
+|                 |                     |          | directly to security pipeline:         |
+|                 |                     |          | CORS → rate limit → JWT → RBAC →       |
+|                 |                     |          | tenant isolation → business logic.     |
+| ORM             | Prisma              | 5.7      | Type-safe, schema-first ORM.           |
+|                 |                     |          | $transaction API for ACID.             |
+|                 |                     |          | Eliminates all raw SQL surface area.   |
+|                 |                     |          | Prisma Migrate for schema versioning.  |
+| Database        | PostgreSQL          | 15+      | ACID transactions required for         |
+|                 |                     |          | inventory math. Serializable           |
+|                 |                     |          | isolation prevents phantom reads       |
+|                 |                     |          | during concurrent transfers.           |
+| Distributed     | Redis               | 7        | Redlock (distributed mutex) prevents   |
+| Lock & Cache    | + Redlock           | 4.2      | race conditions in transfer endpoint.  |
+|                 |                     |          | Sliding-window rate limiting for auth. |
+| Validation      | Zod                 | 3.22     | Runtime schema validation at API       |
+|                 |                     |          | boundaries AND environment variables.  |
+|                 |                     |          | Fail-fast if env is misconfigured.     |
+| Scheduler       | node-cron           | 3.0      | Dead stock decay job, runs hourly.     |
+|                 |                     |          | Lightweight — no external queue.       |
+| Auth            | jsonwebtoken        | 9.0      | Stateless JWT for access tokens        |
+|                 |                     |          | (15min). Revocable refresh tokens      |
+|                 |                     |          | stored in DB (7d).                     |
+| Hashing         | bcrypt              | 5.1      | Adaptive cost factor (rounds=12 prod,  |
+|                 |                     |          | rounds=1 test). Salted by default.     |
+| API Docs        | swagger-ui-express  | 5.0      | Serves openapi.yaml as interactive     |
+|                 |                     |          | Swagger UI at /api/docs.               |
+| Containers      | Docker Compose      | 2.x      | PostgreSQL 15 + Redis 7 containers     |
+|                 |                     |          | for reproducible dev environment.      |
+
+Why Express over Fastify/NestJS:
+  LeanStock's security pipeline (CORS → rate limiter → JWT verify → RBAC check
+  → tenant injection) maps naturally to Express's flat middleware array.
+  Fastify offers 2-3x throughput for pure CPU ops, but inventory transfers are
+  PostgreSQL-bound; the bottleneck is never the HTTP framework.
+  NestJS adds DI complexity not justified by a focused inventory service.
+
+Why Node.js event loop suits LeanStock:
+  A typical transfer request makes 4-6 async I/O calls:
+    Redis EVAL (rate check) → Redis SET (lock) → PG transaction (3-5 queries)
+    → Redis DEL (unlock) → PG INSERT (audit log)
+  Node's event loop handles 50 concurrent warehouse managers making these
+  calls without thread context-switch overhead. Python's GIL would serialize
+  CPU-bound work, but this workload is purely I/O-bound.
+
+================================================================================
+2. FOLDER STRUCTURE
+================================================================================
+
+leanstock/
+├── src/
+│   ├── server.js                  # HTTP server entry: loads dotenv, validates
+│   │                              # env, starts Express, registers cron jobs
+│   ├── app.js                     # Pure Express app: middleware stack + routes
+│   │                              # (importable by supertest without HTTP server)
+│   ├── config/
+│   │   ├── database.js            # PrismaClient singleton with connection retry
+│   │   ├── redis.js               # ioredis client + Redlock instance
+│   │   └── env.js                 # Zod schema validates process.env; exits if invalid
+│   ├── controllers/
+│   │   ├── authController.js      # HTTP layer: parse req, call service, send res
+│   │   ├── productController.js   # HTTP layer for product CRUD
+│   │   ├── transferController.js  # HTTP layer for transfer lifecycle
+│   │   └── tenantController.js    # HTTP layer for tenant management
+│   ├── middleware/
+│   │   ├── auth.js                # Verifies Bearer JWT, attaches req.user
+│   │   ├── rbac.js                # requireRole(...roles) factory: 403 on mismatch
+│   │   ├── rateLimiter.js         # Redis sliding-window limiter; 429 on exceed
+│   │   ├── tenantIsolation.js     # Injects req.tenantId from JWT; rejects if absent
+│   │   └── errorHandler.js        # Catches all errors, maps to standard HTTP shapes
+│   ├── routes/
+│   │   ├── auth.routes.js         # /api/v1/auth/* — public + protected routes
+│   │   ├── product.routes.js      # /api/v1/products/* — tenant-scoped
+│   │   ├── transfer.routes.js     # /api/v1/transfers/* — tenant-scoped
+│   │   └── tenant.routes.js       # /api/v1/tenants/* — SuperAdmin only
+│   ├── services/
+│   │   ├── authService.js         # Register, login, logout, refresh logic
+│   │   ├── productService.js      # Product CRUD with tenant filter + cursor pagination
+│   │   ├── transferService.js     # Atomic transfer with Redlock + Prisma $transaction
+│   │   └── deadStockService.js    # Decay calculation and batch application
+│   ├── jobs/
+│   │   └── deadStockDecay.js      # node-cron scheduler + job orchestration
+│   ├── validators/
+│   │   ├── authValidator.js       # Zod schemas: RegisterInput, LoginInput
+│   │   ├── productValidator.js    # Zod schemas: CreateProductInput, UpdateProductInput
+│   │   └── transferValidator.js   # Zod schemas: CreateTransferInput
+│   └── utils/
+│       ├── asyncHandler.js        # Wraps async route handler; catches → next(err)
+│       ├── apiResponse.js         # success(res, data, status) / error helpers
+│       ├── jwtUtils.js            # signAccessToken, signRefreshToken, verifyToken
+│       ├── AppError.js            # Custom error class with statusCode + code
+│       └── pagination.js          # encodeCursor(id, createdAt) / decodeCursor(str)
+├── prisma/
+│   ├── schema.prisma              # Source of truth for all DB models
+│   └── migrations/                # Auto-generated by prisma migrate dev
+├── tests/
+│   ├── setup.js                   # Sets process.env for tests before modules load
+│   ├── unit/
+│   │   ├── deadStock.test.js      # calculateDecay() pure function tests
+│   │   └── pagination.test.js     # encodeCursor / decodeCursor round-trip tests
+│   └── integration/
+│       ├── auth.test.js           # Full auth flow + RBAC + rate limit
+│       ├── transfer.test.js       # Atomic transfer, oversell prevention
+│       └── product.test.js        # CRUD, tenant isolation, cursor pagination
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # Lint + test + Docker build on every push
+├── docker-compose.yml             # PostgreSQL 15 + Redis 7 with named volumes
+├── .env                           # Local secrets (git-ignored)
+├── .env.example                   # Template: all keys with safe placeholder values
+├── jest.config.js                 # Jest: node env, 30s timeout, setup files
+├── package.json                   # Scripts: dev, start, test, migrate, lint
+└── README.md                      # Setup, architecture decisions, API overview
+
+================================================================================
+3. ENVIRONMENT STRATEGY
+================================================================================
+
+3.1 Validation on Startup (Fail-Fast)
+--------------------------------------
+src/config/env.js defines a Zod schema for every required environment variable.
+src/server.js is the ONLY entry point that loads dotenv — it does this before
+importing any other module. env.js then validates process.env via Zod.safeParse.
+
+If validation fails, the process logs every missing/malformed variable and
+exits with code 1. The HTTP server is never started in a broken state.
+This prevents the common failure mode where the app boots but crashes on the
+first authenticated request because JWT_ACCESS_SECRET was never set.
+
+Required env vars:
+  DATABASE_URL           Full PostgreSQL connection string (required)
+  REDIS_URL              Redis connection string (required)
+  JWT_ACCESS_SECRET      ≥32-char secret for access token signing (required)
+  JWT_REFRESH_SECRET     ≥32-char secret for refresh token signing (required)
+  JWT_ACCESS_EXPIRES_IN  Access token TTL (default: "15m")
+  JWT_REFRESH_EXPIRES_IN Refresh token TTL (default: "7d")
+  PORT                   HTTP server port (default: 3000)
+  NODE_ENV               "development" | "production" | "test" (default: "development")
+  BCRYPT_ROUNDS          bcrypt cost factor (default: 12; use 1 in tests)
+  CORS_ORIGIN            Comma-separated allowed origins (no wildcard in production)
+
+3.2 Secret Rotation Plan
+-------------------------
+JWT_ACCESS_SECRET rotation (zero downtime):
+  1. Deploy with JWT_ACCESS_SECRET_NEW alongside existing JWT_ACCESS_SECRET
+  2. authMiddleware tries to verify with JWT_ACCESS_SECRET_NEW first,
+     falls back to JWT_ACCESS_SECRET (for tokens issued before rotation)
+  3. After 15 minutes (one access token TTL), all valid tokens use new secret
+  4. Remove JWT_ACCESS_SECRET; rename JWT_ACCESS_SECRET_NEW → JWT_ACCESS_SECRET
+  5. Deploy again
+
+JWT_REFRESH_SECRET rotation:
+  Refresh tokens are 7d TTL. Perform same dual-secret strategy.
+  After 7 days all old refresh tokens expired naturally.
+
+Database passwords: rotated via PostgreSQL ALTER USER + docker-compose env update.
+New password deployed via rolling restart (zero downtime with connection pool).
+
+================================================================================
+4. PAGINATION STRATEGY: CURSOR-BASED (KEYSET)
+================================================================================
+
+Approach used: Keyset (cursor-based) pagination on all list endpoints.
+
+Why NOT OFFSET:
+  OFFSET N forces PostgreSQL to scan and discard N rows before returning results.
+  For a warehouse with 500,000 inventory items:
+    GET /products?offset=10000&limit=50
+    → PostgreSQL scans 10,050 rows, discards 10,000 → returns 50
+    → Query cost grows linearly with page depth: O(N)
+
+  Offset pagination also causes "page drift": if 3 items are inserted between
+  two paginated requests, the client misses or double-counts items.
+
+Cursor approach (used in LeanStock):
+  The cursor encodes the last-seen record's (id, createdAt) as Base64 JSON.
+  The next query becomes a WHERE inequality:
+    WHERE (createdAt, id) < ($lastCreatedAt, $lastId) [for DESC sort]
+  This uses the composite index @@index([tenantId, createdAt, id]):
+    PostgreSQL seeks directly to the cursor position: O(log N) regardless of depth.
+
+  Cursor is opaque to the client: encoded as Base64, decoded server-side.
+
+  Query params: ?limit=20&cursor=eyJpZCI6ImNsc...&sort=-createdAt&status=active
+  Response:
+    {
+      "data": [...],
+      "meta": {
+        "hasMore": true,
+        "nextCursor": "eyJpZCI6ImNscj...",
+        "total": 247
+      }
+    }
+  nextCursor is null when on the last page.
+  hasMore = false signals end of results.
+
+Index strategy that makes this fast:
+  @@index([tenantId, createdAt, id])  — products list by tenant + time
+  @@index([tenantId, status, arrivedAt, id])  — inventory filtered by status + decay check
+  Both are B-tree indexes; PostgreSQL uses index-only scans for these queries.

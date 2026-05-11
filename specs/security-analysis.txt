@@ -1,0 +1,200 @@
+================================================================================
+LEANSTOCK — SECURITY ANALYSIS (THREAT MODEL)
+Version 1.0 | May 2026
+================================================================================
+
+1. STRIDE ANALYSIS
+================================================================================
+
+1.1 SPOOFING — Identity Threats
+---------------------------------
+Threat: Attacker forges a JWT access token to impersonate a privileged user
+        (e.g., TenantAdmin or SuperAdmin).
+
+Controls:
+  [1] JWT signed with HS256 using JWT_ACCESS_SECRET (≥32 random chars).
+      Forging requires knowledge of the secret — infeasible without server compromise.
+
+  [2] JWT payload includes: { userId, email, role, tenantId, iat, exp }
+      exp = iat + 900 seconds (15 min). Expired tokens rejected at middleware layer.
+
+  [3] Refresh tokens stored in DB (refresh_tokens table) with isRevoked flag.
+      Token theft detected by refresh: if a revoked token is reused, the entire
+      user session is invalidated (all refresh tokens for that user revoked).
+
+  [4] JWT_ACCESS_SECRET rotation plan (zero-downtime):
+      a. Add JWT_ACCESS_SECRET_NEW to environment alongside old secret
+      b. authMiddleware verifies with NEW first, falls back to OLD
+      c. After 15 min (one TTL window), all active access tokens use new secret
+      d. Remove old secret from environment, deploy
+      e. Total rotation window: 15 minutes for access, 7 days for refresh
+
+  [5] bcrypt with cost factor 12 for password storage.
+      Time to hash: ~250ms — slow enough to defeat brute force,
+      fast enough for login UX. Argon2id is preferred for new systems;
+      bcrypt chosen here for wide library support and well-understood behavior.
+
+1.2 TAMPERING — Data Integrity Threats
+----------------------------------------
+Threat: Attacker modifies inventory quantities, transfer records, or prices
+        in transit or at rest.
+
+Controls:
+  [1] All database access through Prisma ORM. Zero raw SQL in application code.
+      Prisma generates parameterized prepared statements:
+        WHERE tenant_id = $1  → never string-concatenated from user input.
+      SQL injection is structurally eliminated, not just filtered.
+
+  [2] Prisma schema defines column types at model level:
+        Decimal(10,2) for prices — Prisma rejects non-numeric input
+        Int for quantities — rejects decimals and non-integers
+        Enum(UserRole, TransferStatus, ItemStatus) — rejects arbitrary strings
+
+  [3] Zod validation at API boundary (before Prisma is called):
+        createProductInput: sku (string max 50), basePrice (string decimal pattern)
+        createTransferInput: quantity (int, min 1)
+        Malformed input returns 422 Unprocessable Entity before touching the DB.
+
+  [4] HTTPS in production (termination at reverse proxy/load balancer).
+      TLS prevents in-transit tampering. Not configured in Express directly
+      (handled at infrastructure level for certificate management flexibility).
+
+  [5] Audit log table (audit_logs) is append-only at the application level.
+      No UPDATE or DELETE routes exist for audit_logs.
+      Each write records: userId, action, entityType, entityId, oldData, newData,
+      ipAddress, userAgent, createdAt.
+      Future hardening: use PostgreSQL row-level security to deny UPDATE/DELETE
+      on audit_logs table to the application user.
+
+1.3 REPUDIATION — Non-Repudiation Controls
+--------------------------------------------
+Threat: User or operator denies having performed a critical inventory action
+        (transfer creation, price adjustment, user role change).
+
+Controls:
+  [1] AuditLog table structure:
+      id          CUID primary key
+      tenantId    which tenant context
+      userId      who performed the action (FK → users)
+      action      verb string: TRANSFER_CREATED, INVENTORY_ADJUSTED,
+                  PRODUCT_UPDATED, USER_ROLE_CHANGED, DECAY_APPLIED, etc.
+      entityType  type of affected resource: "Transfer", "InventoryItem", etc.
+      entityId    PK of the affected record
+      oldData     JSON snapshot of the record before change
+      newData     JSON snapshot of the record after change
+      ipAddress   request origin IP (from X-Forwarded-For or req.ip)
+      userAgent   browser/client identifier
+      createdAt   immutable timestamp (PostgreSQL server-side NOW())
+
+  [2] AuditLog entries created within the same Prisma $transaction as the
+      business operation they record. If the transfer fails, the audit log
+      entry is also rolled back — no phantom audit entries for failed ops.
+      Exception: post-transaction audit writes (fire-and-forget) for performance;
+      clearly documented in code comments.
+
+  [3] Audit logs surfaced via GET /api/v1/audit-logs (TenantAdmin, SuperAdmin).
+      Paginated, filterable by userId, entityType, dateRange.
+
+1.4 DENIAL OF SERVICE — Availability Threats
+----------------------------------------------
+Threat: Attacker floods /auth/login or /auth/register to exhaust server
+        resources or lock out legitimate users.
+
+Controls:
+  [1] Redis sliding-window rate limiter on auth endpoints:
+      Implementation: sorted set per IP key
+        Key: "rate:auth:{ip}"
+        ZREMRANGEBYSCORE to evict entries older than 60 seconds
+        ZADD current timestamp
+        ZCARD to count requests in window
+        EXPIRE key 60 seconds
+      Limit: 5 requests per 60 seconds per IP
+      Response on exceed: 429 Too Many Requests
+        { error: { code: "RATE_LIMIT_EXCEEDED", retryAfterSeconds: 42 } }
+
+  [2] Separate rate limiter for public read endpoints (100 req/min per IP):
+      Applied to GET /products, GET /inventory at the route group level.
+      Authenticated endpoints get higher limit (500 req/min per user).
+
+  [3] Redlock TTL for transfer locks: 10 seconds.
+      Even if the acquiring process dies, the lock auto-expires.
+      No permanent lock starvation possible.
+
+  [4] Prisma connection pool managed by PrismaClient (default: 10 connections).
+      Request queue prevents >10 concurrent DB operations.
+      Pool exhaustion returns 503 rather than hanging indefinitely.
+
+  [5] Dead stock cron job runs every hour. Each run is guarded by a Redis
+      flag ("cron:deadstock:running") to prevent overlapping executions if
+      a run takes longer than 1 hour (unlikely but defensive).
+
+1.5 ELEVATION OF PRIVILEGE — Authorization Threats
+----------------------------------------------------
+Threat: A Viewer-role user calls a TenantAdmin-only endpoint to modify
+        products or change user roles.
+
+Controls:
+  [1] RBAC middleware factory: requireRole(...allowedRoles)
+      Implemented in src/middleware/rbac.js.
+      Applied at route definition level:
+        router.post('/products', requireRole('TENANT_ADMIN'), ...)
+        router.post('/transfers', requireRole('WAREHOUSE_MANAGER', 'TENANT_ADMIN'), ...)
+        router.get('/products', requireRole('VIEWER', 'WAREHOUSE_MANAGER', 'TENANT_ADMIN', 'SUPER_ADMIN'), ...)
+
+  [2] Tenant isolation middleware injects req.tenantId from JWT payload.
+      Every service call passes tenantId as first argument.
+      Even if a user crafts a request with a different tenantId in the body,
+      the service ignores body.tenantId and always uses req.tenantId.
+
+  [3] SuperAdmin cannot be created via the API registration endpoint.
+      SUPER_ADMIN role is rejected at Zod validation in RegisterInput.
+      SuperAdmin accounts created via seed script with direct DB access only.
+
+  [4] Route protection layers:
+      Layer 1: authMiddleware (401 if no/invalid JWT)
+      Layer 2: requireRole (403 if role insufficient)
+      Layer 3: tenantIsolation (403 if tenantId mismatch)
+      Layer 4: Service layer (404 if resource not found in tenant scope)
+
+  [5] Error messages are non-descriptive about WHY access was denied:
+      "Forbidden" — not "You need TENANT_ADMIN role to do this"
+      This prevents role-probing attacks.
+
+================================================================================
+2. SECRET MANAGEMENT
+================================================================================
+
+2.1 Startup Validation
+------------------------
+src/config/env.js uses Zod to validate ALL environment variables on process start.
+If any required variable is missing or malformed, process.exit(1) is called
+BEFORE the HTTP server starts. This prevents:
+  - Partial startup (app boots but crashes on first request needing JWT secret)
+  - Insecure defaults (no fallback to empty string or placeholder values)
+
+Required secret validation:
+  JWT_ACCESS_SECRET:  z.string().min(32)  — rejects weak secrets
+  JWT_REFRESH_SECRET: z.string().min(32)  — rejects weak secrets
+  DATABASE_URL:       z.string().url()    — rejects malformed connection strings
+
+2.2 No Hardcoded Keys
+-----------------------
+All secrets are read exclusively from process.env.
+No .env file is committed to the repository (git-ignored).
+.env.example provides template with safe placeholder values.
+CI pipeline secrets are managed via GitHub Actions Secrets (encrypted at rest).
+
+2.3 Database Password Management
+----------------------------------
+PostgreSQL password stored only in DATABASE_URL environment variable.
+docker-compose.yml uses ${POSTGRES_PASSWORD} interpolated from .env.
+Production: password injected via Kubernetes secret or cloud secrets manager
+(AWS Secrets Manager / HashiCorp Vault pattern documented in README).
+
+2.4 CORS Configuration
+------------------------
+In development: CORS_ORIGIN=http://localhost:3000
+In production: CORS_ORIGIN=https://app.leanstock.io (no wildcard)
+The CORS middleware rejects origins not in the allowlist with a missing
+Access-Control-Allow-Origin header (browser blocks the response).
+Credentials (cookies) not used — JWT in Authorization header avoids CSRF.

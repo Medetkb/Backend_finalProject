@@ -1,0 +1,1038 @@
+{
+  "info": {
+    "name": "LeanStock API",
+    "description": "LeanStock Inventory Management API — полная коллекция запросов со всеми seed-данными.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl",      "value": "http://localhost:3000/api/v1" },
+    { "key": "accessToken",  "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "tenantId",     "value": "tenant001" },
+    { "key": "productId",    "value": "" },
+    { "key": "inventoryId",  "value": "" },
+    { "key": "transferId",   "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "item": [
+
+    {
+      "name": "🔐 Auth",
+      "item": [
+        {
+          "name": "Register — новый viewer (Acme)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/register", "host": ["{{baseUrl}}"], "path": ["auth","register"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"newviewer@acme.com\",\n  \"password\": \"Secure#New1\",\n  \"role\": \"VIEWER\",\n  \"tenantId\": \"tenant001\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Register — новый manager (Global Logistics)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/register", "host": ["{{baseUrl}}"], "path": ["auth","register"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"newmanager@global-logistics.com\",\n  \"password\": \"Global#New1\",\n  \"role\": \"WAREHOUSE_MANAGER\",\n  \"tenantId\": \"tenant002\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Acme Admin ✅",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "  console.log('✅ Acme Admin logged in');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@acme.com\",\n  \"password\": \"Secure#Admin1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Acme Manager",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"manager@acme.com\",\n  \"password\": \"Secure#Pass1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Acme Manager 2",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"manager2@acme.com\",\n  \"password\": \"Secure#Pass2\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Acme Manager 3",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"manager3@acme.com\",\n  \"password\": \"Secure#Pass3\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Acme Supervisor",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"supervisor@acme.com\",\n  \"password\": \"Secure#Sup1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Acme Viewer",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"viewer@acme.com\",\n  \"password\": \"Secure#View1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Acme Viewer 2",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"viewer2@acme.com\",\n  \"password\": \"Secure#View2\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Acme Viewer 3",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"viewer3@acme.com\",\n  \"password\": \"Secure#View3\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Global Logistics Admin",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "  pm.collectionVariables.set('tenantId', 'tenant002');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@global-logistics.com\",\n  \"password\": \"Global#Admin1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Global Logistics Manager",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"manager@global-logistics.com\",\n  \"password\": \"Global#Pass1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Global Logistics Lead",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"logistics.lead@global-logistics.com\",\n  \"password\": \"Global#Lead1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Nord Storage Admin",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "  pm.collectionVariables.set('tenantId', 'tenant003');",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@nord-storage.com\",\n  \"password\": \"Nord#Admin1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Nord Storage Manager",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"manager@nord-storage.com\",\n  \"password\": \"Nord#Pass1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — Nord Auditor",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"auditor@nord-storage.com\",\n  \"password\": \"Nord#Audit1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login — SuperAdmin 🌐",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth","login"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"superadmin@leanstock.io\",\n  \"password\": \"Super#Admin999\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) {",
+                "  pm.collectionVariables.set('accessToken', r.data.accessToken);",
+                "  pm.collectionVariables.set('refreshToken', r.data.refreshToken);",
+                "}"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/refresh", "host": ["{{baseUrl}}"], "path": ["auth","refresh"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/auth/logout", "host": ["{{baseUrl}}"], "path": ["auth","logout"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "🏢 Tenants (SuperAdmin)",
+      "item": [
+        {
+          "name": "GET — Все тенанты",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/tenants?status=all&limit=20", "host": ["{{baseUrl}}"], "path": ["tenants"], "query": [
+              { "key": "status", "value": "all" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Только активные",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/tenants?status=active", "host": ["{{baseUrl}}"], "path": ["tenants"], "query": [
+              { "key": "status", "value": "active" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Tenant: Acme (tenant001)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/tenants/tenant001", "host": ["{{baseUrl}}"], "path": ["tenants","tenant001"] }
+          }
+        },
+        {
+          "name": "GET — Tenant: Global Logistics (tenant002)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/tenants/tenant002", "host": ["{{baseUrl}}"], "path": ["tenants","tenant002"] }
+          }
+        },
+        {
+          "name": "GET — Tenant: Nord Storage (tenant003)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/tenants/tenant003", "host": ["{{baseUrl}}"], "path": ["tenants","tenant003"] }
+          }
+        },
+        {
+          "name": "POST — Создать новый тенант",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/tenants", "host": ["{{baseUrl}}"], "path": ["tenants"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Omega Freight Corp.\",\n  \"slug\": \"omega-freight\",\n  \"adminEmail\": \"admin@omega-freight.com\",\n  \"adminPassword\": \"Omega#Admin1\"\n}"
+            }
+          }
+        },
+        {
+          "name": "PATCH — Обновить Acme",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/tenants/tenant001", "host": ["{{baseUrl}}"], "path": ["tenants","tenant001"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Warehouse Co. (Updated)\"\n}"
+            }
+          }
+        },
+        {
+          "name": "PATCH — Деактивировать тенант",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/tenants/{{tenantId}}", "host": ["{{baseUrl}}"], "path": ["tenants","{{tenantId}}"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}"
+            }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "📦 Products",
+      "item": [
+        {
+          "name": "GET — Все продукты (Acme)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/products?status=active&limit=20&sort=-createdAt", "host": ["{{baseUrl}}"], "path": ["products"], "query": [
+              { "key": "status", "value": "active" },
+              { "key": "limit", "value": "20" },
+              { "key": "sort", "value": "-createdAt" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Поиск по SKU (SHELF)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/products?search=SHELF&limit=10", "host": ["{{baseUrl}}"], "path": ["products"], "query": [
+              { "key": "search", "value": "SHELF" },
+              { "key": "limit", "value": "10" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Поиск по имени (паллет)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/products?search=паллет", "host": ["{{baseUrl}}"], "path": ["products"], "query": [
+              { "key": "search", "value": "паллет" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Продукт по ID {{productId}}",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/products/{{productId}}", "host": ["{{baseUrl}}"], "path": ["products","{{productId}}"] }
+          }
+        },
+        {
+          "name": "POST — Создать продукт (Acme)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) pm.collectionVariables.set('productId', r.data.id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/products", "host": ["{{baseUrl}}"], "path": ["products"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"RACK-NEW-001\",\n  \"name\": \"Стеллаж новый тестовый\",\n  \"description\": \"Тестовый продукт для проверки API\",\n  \"basePrice\": \"15000.00\",\n  \"unit\": \"шт\"\n}"
+            }
+          }
+        },
+        {
+          "name": "POST — Создать продукт (Global Logistics)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/products", "host": ["{{baseUrl}}"], "path": ["products"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"BELT-001\",\n  \"name\": \"Конвейерная лента\",\n  \"description\": \"Резиновая лента 1м × 50м\",\n  \"basePrice\": \"85000.00\",\n  \"unit\": \"шт\"\n}"
+            }
+          }
+        },
+        {
+          "name": "PUT — Обновить продукт {{productId}}",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/products/{{productId}}", "host": ["{{baseUrl}}"], "path": ["products","{{productId}}"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"RACK-NEW-001\",\n  \"name\": \"Стеллаж новый (обновлено)\",\n  \"description\": \"Обновлённое описание\",\n  \"basePrice\": \"14000.00\",\n  \"unit\": \"шт\"\n}"
+            }
+          }
+        },
+        {
+          "name": "DELETE — Архивировать продукт {{productId}}",
+          "request": {
+            "method": "DELETE",
+            "url": { "raw": "{{baseUrl}}/products/{{productId}}", "host": ["{{baseUrl}}"], "path": ["products","{{productId}}"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "🗄️ Inventory",
+      "item": [
+        {
+          "name": "GET — Весь инвентарь (активный)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?status=ACTIVE&limit=20&sort=-arrivedAt", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "status", "value": "ACTIVE" },
+              { "key": "limit", "value": "20" },
+              { "key": "sort", "value": "-arrivedAt" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Dead stock инвентарь",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?status=DEAD_STOCK&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "status", "value": "DEAD_STOCK" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь на Главном складе (loc001)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?locationId=loc001&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "locationId", "value": "loc001" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь на Филиале Север (loc002)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?locationId=loc002&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "locationId", "value": "loc002" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь на Филиале Юг (loc003)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?locationId=loc003&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "locationId", "value": "loc003" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь Распред. центра (loc004)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?locationId=loc004&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "locationId", "value": "loc004" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь Зоны хранения (loc005)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?locationId=loc005&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "locationId", "value": "loc005" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь Hub A Алматы (loc006) [Global]",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?locationId=loc006&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "locationId", "value": "loc006" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь Склад Экибастуз (loc010) [Nord]",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?locationId=loc010&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "locationId", "value": "loc010" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Весь инвентарь (все статусы)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?status=all&limit=50&sort=-createdAt", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "status", "value": "all" },
+              { "key": "limit", "value": "50" },
+              { "key": "sort", "value": "-createdAt" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь по количеству (по убыванию)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory?sort=-quantity&limit=20", "host": ["{{baseUrl}}"], "path": ["inventory"], "query": [
+              { "key": "sort", "value": "-quantity" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Инвентарь по ID {{inventoryId}}",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inventory/{{inventoryId}}", "host": ["{{baseUrl}}"], "path": ["inventory","{{inventoryId}}"] }
+          }
+        },
+        {
+          "name": "PATCH — Скорректировать количество {{inventoryId}}",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/inventory/{{inventoryId}}", "host": ["{{baseUrl}}"], "path": ["inventory","{{inventoryId}}"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantity\": 180,\n  \"reason\": \"Корректировка по итогам инвентаризации Q1 2026\"\n}"
+            }
+          }
+        },
+        {
+          "name": "PATCH — Установить количество 0 (depleted)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/inventory/{{inventoryId}}", "host": ["{{baseUrl}}"], "path": ["inventory","{{inventoryId}}"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantity\": 0,\n  \"reason\": \"Товар полностью реализован\"\n}"
+            }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "🚚 Transfers",
+      "item": [
+        {
+          "name": "GET — Все трансферы",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers?sort=-createdAt&limit=20", "host": ["{{baseUrl}}"], "path": ["transfers"], "query": [
+              { "key": "sort", "value": "-createdAt" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Трансферы PENDING",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers?status=PENDING&limit=20", "host": ["{{baseUrl}}"], "path": ["transfers"], "query": [
+              { "key": "status", "value": "PENDING" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Трансферы IN_PROGRESS",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers?status=IN_PROGRESS&limit=20", "host": ["{{baseUrl}}"], "path": ["transfers"], "query": [
+              { "key": "status", "value": "IN_PROGRESS" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Трансферы COMPLETED",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers?status=COMPLETED&limit=20", "host": ["{{baseUrl}}"], "path": ["transfers"], "query": [
+              { "key": "status", "value": "COMPLETED" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Трансферы CANCELLED",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers?status=CANCELLED&limit=20", "host": ["{{baseUrl}}"], "path": ["transfers"], "query": [
+              { "key": "status", "value": "CANCELLED" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Все трансферы (все статусы)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers?status=all&limit=50", "host": ["{{baseUrl}}"], "path": ["transfers"], "query": [
+              { "key": "status", "value": "all" },
+              { "key": "limit", "value": "50" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Трансфер по ID transfer001 (COMPLETED)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers/transfer001", "host": ["{{baseUrl}}"], "path": ["transfers","transfer001"] }
+          }
+        },
+        {
+          "name": "GET — Трансфер по ID transfer002 (IN_PROGRESS)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers/transfer002", "host": ["{{baseUrl}}"], "path": ["transfers","transfer002"] }
+          }
+        },
+        {
+          "name": "GET — Трансфер по ID transfer003 (PENDING)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers/transfer003", "host": ["{{baseUrl}}"], "path": ["transfers","transfer003"] }
+          }
+        },
+        {
+          "name": "GET — Трансфер {{transferId}}",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/transfers/{{transferId}}", "host": ["{{baseUrl}}"], "path": ["transfers","{{transferId}}"] }
+          }
+        },
+        {
+          "name": "POST — Создать трансфер (Главный → Север)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) pm.collectionVariables.set('transferId', r.data.id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/transfers", "host": ["{{baseUrl}}"], "path": ["transfers"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fromLocationId\": \"loc001\",\n  \"toLocationId\": \"loc002\",\n  \"notes\": \"Плановое пополнение северного филиала\",\n  \"items\": [\n    { \"productId\": \"{{productId}}\", \"quantity\": 10 }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "POST — Создать трансфер (Главный → Юг)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) pm.collectionVariables.set('transferId', r.data.id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/transfers", "host": ["{{baseUrl}}"], "path": ["transfers"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fromLocationId\": \"loc001\",\n  \"toLocationId\": \"loc003\",\n  \"notes\": \"Перемещение в южный филиал\",\n  \"items\": [\n    { \"productId\": \"{{productId}}\", \"quantity\": 5 }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "POST — Создать трансфер (Главный → Распред. центр)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "exec": [
+                "const r = pm.response.json();",
+                "if (r.data) pm.collectionVariables.set('transferId', r.data.id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/transfers", "host": ["{{baseUrl}}"], "path": ["transfers"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fromLocationId\": \"loc001\",\n  \"toLocationId\": \"loc004\",\n  \"notes\": \"Передача оборудования в распределительный центр\",\n  \"items\": [\n    { \"productId\": \"{{productId}}\", \"quantity\": 3 }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "PATCH — Завершить трансфер {{transferId}}",
+          "request": {
+            "method": "PATCH",
+            "url": { "raw": "{{baseUrl}}/transfers/{{transferId}}/complete", "host": ["{{baseUrl}}"], "path": ["transfers","{{transferId}}","complete"] }
+          }
+        },
+        {
+          "name": "PATCH — Завершить transfer003 (PENDING → COMPLETED)",
+          "request": {
+            "method": "PATCH",
+            "url": { "raw": "{{baseUrl}}/transfers/transfer003/complete", "host": ["{{baseUrl}}"], "path": ["transfers","transfer003","complete"] }
+          }
+        },
+        {
+          "name": "PATCH — Отменить трансфер {{transferId}}",
+          "request": {
+            "method": "PATCH",
+            "url": { "raw": "{{baseUrl}}/transfers/{{transferId}}/cancel", "host": ["{{baseUrl}}"], "path": ["transfers","{{transferId}}","cancel"] }
+          }
+        },
+        {
+          "name": "PATCH — Отменить transfer006 (Global PENDING)",
+          "request": {
+            "method": "PATCH",
+            "url": { "raw": "{{baseUrl}}/transfers/transfer006/cancel", "host": ["{{baseUrl}}"], "path": ["transfers","transfer006","cancel"] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "📊 Reports",
+      "item": [
+        {
+          "name": "GET — Dead Stock Report (все)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/dead-stock?limit=20", "host": ["{{baseUrl}}"], "path": ["reports","dead-stock"], "query": [
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Dead Stock ≥30 дней",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/dead-stock?minDaysInStock=30&limit=20", "host": ["{{baseUrl}}"], "path": ["reports","dead-stock"], "query": [
+              { "key": "minDaysInStock", "value": "30" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Dead Stock ≥45 дней",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/dead-stock?minDaysInStock=45&limit=20", "host": ["{{baseUrl}}"], "path": ["reports","dead-stock"], "query": [
+              { "key": "minDaysInStock", "value": "45" },
+              { "key": "limit", "value": "20" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Dead Stock на loc001 (Главный склад)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/dead-stock?locationId=loc001&minDaysInStock=30", "host": ["{{baseUrl}}"], "path": ["reports","dead-stock"], "query": [
+              { "key": "locationId", "value": "loc001" },
+              { "key": "minDaysInStock", "value": "30" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Dead Stock на loc005 (Зона временного хранения)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/dead-stock?locationId=loc005", "host": ["{{baseUrl}}"], "path": ["reports","dead-stock"], "query": [
+              { "key": "locationId", "value": "loc005" }
+            ]}
+          }
+        },
+        {
+          "name": "GET — Inventory Summary (Acme)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/inventory-summary", "host": ["{{baseUrl}}"], "path": ["reports","inventory-summary"] }
+          }
+        },
+        {
+          "name": "GET — Inventory Summary (Global Logistics — нужен login выше)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/inventory-summary", "host": ["{{baseUrl}}"], "path": ["reports","inventory-summary"] }
+          }
+        },
+        {
+          "name": "GET — Inventory Summary (Nord Storage — нужен login выше)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/inventory-summary", "host": ["{{baseUrl}}"], "path": ["reports","inventory-summary"] }
+          }
+        }
+      ]
+    }
+
+  ]
+}

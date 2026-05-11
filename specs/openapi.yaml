@@ -1,0 +1,1645 @@
+openapi: '3.0.3'
+info:
+  title: LeanStock Inventory Management API
+  description: >
+    Multi-tenant inventory management system with role-based access control,
+    atomic warehouse transfers protected by Redis Redlock, and automated
+    dead-stock decay. All list endpoints use cursor-based (keyset) pagination.
+  version: '1.0.0'
+  contact:
+    name: LeanStock API Support
+    email: api@leanstock.io
+
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local development server
+  - url: https://api.leanstock.io/v1
+    description: Production server
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Auth
+    description: Registration, login, token refresh and logout
+  - name: Tenants
+    description: Tenant management (SuperAdmin only)
+  - name: Products
+    description: Product catalog management (tenant-scoped)
+  - name: Inventory
+    description: Inventory item levels and adjustments
+  - name: Transfers
+    description: Atomic inventory transfers between locations
+  - name: Reports
+    description: Dead-stock and inventory summary reports
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT access token issued by POST /auth/login.
+        Expires in 15 minutes. Use POST /auth/refresh to renew.
+
+  parameters:
+    pathId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+      description: Resource CUID identifier
+      example: clr1abc123def456ghi789
+
+    queryCursor:
+      in: query
+      name: cursor
+      required: false
+      schema:
+        type: string
+      description: Opaque Base64-encoded cursor from previous page's nextCursor field
+
+    queryLimit:
+      in: query
+      name: limit
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: Number of records per page
+
+    querySort:
+      in: query
+      name: sort
+      required: false
+      schema:
+        type: string
+        enum: [createdAt, -createdAt, name, -name]
+        default: -createdAt
+      description: Sort field with optional leading "-" for descending order
+
+  schemas:
+    PaginatedMeta:
+      type: object
+      properties:
+        hasMore:
+          type: boolean
+          example: true
+        nextCursor:
+          type: string
+          nullable: true
+          example: eyJpZCI6ImNscjJ4eXo3ODlhYmMiLCJjcmVhdGVkQXQiOiIyMDI0LTAxLTE1VDA5OjAwOjAwLjAwMFoifQ==
+        total:
+          type: integer
+          example: 247
+
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: INSUFFICIENT_INVENTORY
+            message:
+              type: string
+              example: Requested quantity exceeds available stock at source location
+            details:
+              type: object
+              nullable: true
+              additionalProperties: true
+
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: manager@acme-warehouse.com
+        password:
+          type: string
+          minLength: 8
+          description: Min 8 chars, 1 uppercase, 1 digit, 1 special character
+          example: Secure#Pass1
+        role:
+          type: string
+          enum: [TENANT_ADMIN, WAREHOUSE_MANAGER, VIEWER]
+          default: VIEWER
+          example: WAREHOUSE_MANAGER
+        tenantId:
+          type: string
+          nullable: true
+          description: Required for non-SuperAdmin roles
+          example: clr1abc123def456
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: manager@acme-warehouse.com
+        password:
+          type: string
+          example: Secure#Pass1
+
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJjbHIxYWJj...
+
+    LogoutRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJjbHIxYWJj...
+
+    AuthTokens:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJjbHIxYWJj...
+        refreshToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJjbHIyeHl6...
+        expiresIn:
+          type: integer
+          description: Access token TTL in seconds
+          example: 900
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          example: clr1abc123def456
+        email:
+          type: string
+          format: email
+          example: manager@acme-warehouse.com
+        role:
+          type: string
+          enum: [SUPER_ADMIN, TENANT_ADMIN, WAREHOUSE_MANAGER, VIEWER]
+          example: WAREHOUSE_MANAGER
+        tenantId:
+          type: string
+          nullable: true
+          example: clr0tenant000001
+        isActive:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+          example: '2024-01-15T09:00:00.000Z'
+
+    Tenant:
+      type: object
+      properties:
+        id:
+          type: string
+          example: clr0tenant000001
+        name:
+          type: string
+          example: Acme Warehouse Co.
+        slug:
+          type: string
+          example: acme-warehouse
+        isActive:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+          example: '2024-01-15T09:00:00.000Z'
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2024-01-20T14:30:00.000Z'
+
+    CreateTenantRequest:
+      type: object
+      required: [name, slug, adminEmail, adminPassword]
+      properties:
+        name:
+          type: string
+          example: Acme Warehouse Co.
+        slug:
+          type: string
+          pattern: '^[a-z0-9-]+$'
+          example: acme-warehouse
+        adminEmail:
+          type: string
+          format: email
+          example: admin@acme-warehouse.com
+        adminPassword:
+          type: string
+          minLength: 8
+          example: Admin#Secure1
+
+    Product:
+      type: object
+      properties:
+        id:
+          type: string
+          example: clr2product00001
+        tenantId:
+          type: string
+          example: clr0tenant000001
+        sku:
+          type: string
+          example: WH-SHELF-001
+        name:
+          type: string
+          example: Heavy-Duty Steel Shelving Unit
+        description:
+          type: string
+          nullable: true
+          example: 5-tier adjustable steel shelving for warehouse storage
+        basePrice:
+          type: string
+          description: Decimal string — use string to avoid float precision loss
+          example: '12500.00'
+        unit:
+          type: string
+          example: pcs
+        isActive:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+          example: '2024-01-15T09:00:00.000Z'
+
+    CreateProductRequest:
+      type: object
+      required: [sku, name, basePrice]
+      properties:
+        sku:
+          type: string
+          maxLength: 50
+          example: WH-SHELF-001
+        name:
+          type: string
+          maxLength: 200
+          example: Heavy-Duty Steel Shelving Unit
+        description:
+          type: string
+          nullable: true
+          example: 5-tier adjustable steel shelving for warehouse storage
+        basePrice:
+          type: string
+          pattern: '^\d+(\.\d{1,2})?$'
+          example: '12500.00'
+        unit:
+          type: string
+          default: pcs
+          example: pcs
+
+    UpdateProductRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Heavy-Duty Steel Shelving Unit (Updated)
+        description:
+          type: string
+          nullable: true
+        basePrice:
+          type: string
+          pattern: '^\d+(\.\d{1,2})?$'
+          example: '11000.00'
+        unit:
+          type: string
+
+    InventoryItem:
+      type: object
+      properties:
+        id:
+          type: string
+          example: clr3inventory001
+        tenantId:
+          type: string
+          example: clr0tenant000001
+        productId:
+          type: string
+          example: clr2product00001
+        locationId:
+          type: string
+          example: clr4location0001
+        quantity:
+          type: integer
+          example: 150
+        reservedQty:
+          type: integer
+          example: 10
+        availableQty:
+          type: integer
+          description: Computed field — quantity minus reservedQty
+          example: 140
+        currentPrice:
+          type: string
+          example: '11250.00'
+        discountPct:
+          type: number
+          format: float
+          example: 10.0
+        status:
+          type: string
+          enum: [ACTIVE, RESERVED, DEAD_STOCK, DEPLETED]
+          example: ACTIVE
+        arrivedAt:
+          type: string
+          format: date-time
+          example: '2023-11-10T08:00:00.000Z'
+        lastDecayAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2024-01-12T00:00:00.000Z'
+        product:
+          $ref: '#/components/schemas/Product'
+
+    AdjustInventoryRequest:
+      type: object
+      required: [quantity, reason]
+      properties:
+        quantity:
+          type: integer
+          minimum: 0
+          description: New absolute quantity (replaces current value)
+          example: 180
+        reason:
+          type: string
+          minLength: 5
+          description: Audit reason for the manual adjustment
+          example: Physical count correction after quarterly audit
+
+    TransferItem:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId:
+          type: string
+          example: clr2product00001
+        quantity:
+          type: integer
+          minimum: 1
+          example: 25
+
+    CreateTransferRequest:
+      type: object
+      required: [fromLocationId, toLocationId, items]
+      properties:
+        fromLocationId:
+          type: string
+          example: clr4location0001
+        toLocationId:
+          type: string
+          example: clr4location0002
+        notes:
+          type: string
+          nullable: true
+          example: Monthly restock from main warehouse to branch
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/TransferItem'
+
+    Transfer:
+      type: object
+      properties:
+        id:
+          type: string
+          example: clr5transfer0001
+        tenantId:
+          type: string
+          example: clr0tenant000001
+        fromLocationId:
+          type: string
+          example: clr4location0001
+        toLocationId:
+          type: string
+          example: clr4location0002
+        status:
+          type: string
+          enum: [PENDING, IN_PROGRESS, COMPLETED, CANCELLED, FAILED]
+          example: PENDING
+        notes:
+          type: string
+          nullable: true
+          example: Monthly restock from main warehouse to branch
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              productId:
+                type: string
+              quantity:
+                type: integer
+        createdAt:
+          type: string
+          format: date-time
+          example: '2024-01-20T10:00:00.000Z'
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: UNAUTHORIZED
+              message: Valid authentication token is required
+
+    Forbidden:
+      description: Authenticated but insufficient role for this operation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: FORBIDDEN
+              message: Insufficient permissions for this operation
+
+    NotFound:
+      description: Requested resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: NOT_FOUND
+              message: Resource not found
+
+    Conflict:
+      description: Business rule conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    UnprocessableEntity:
+      description: Request body failed schema validation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Request validation failed
+              details:
+                fields:
+                  - path: items[0].quantity
+                    message: Expected number, received string
+
+    RateLimitExceeded:
+      description: Too many requests — rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: RATE_LIMIT_EXCEEDED
+              message: Too many requests. Try again in 42 seconds.
+              details:
+                retryAfterSeconds: 42
+
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: INTERNAL_ERROR
+              message: An unexpected error occurred
+
+paths:
+  # ─────────────────────────────────────────────────────────────
+  # AUTH
+  # ─────────────────────────────────────────────────────────────
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new user account
+      description: >
+        Creates a new user. SUPER_ADMIN role cannot be registered via this endpoint.
+        Rate limited to 5 requests per minute per IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: manager@acme-warehouse.com
+              password: Secure#Pass1
+              role: WAREHOUSE_MANAGER
+              tenantId: clr0tenant000001
+      responses:
+        '201':
+          description: User registered successfully — returns JWT tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/AuthTokens'
+                      - type: object
+                        properties:
+                          user:
+                            $ref: '#/components/schemas/User'
+        '400':
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Email address already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: EMAIL_ALREADY_EXISTS
+                  message: An account with this email already exists
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/RateLimitExceeded'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate and receive JWT access + refresh tokens
+      description: >
+        Validates credentials and issues a 15-minute access token and a
+        7-day refresh token. Rate limited to 5 attempts per minute per IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: manager@acme-warehouse.com
+              password: Secure#Pass1
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/AuthTokens'
+                      - type: object
+                        properties:
+                          user:
+                            $ref: '#/components/schemas/User'
+        '400':
+          description: Missing required fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Invalid email or password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: INVALID_CREDENTIALS
+                  message: Invalid email or password
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/RateLimitExceeded'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke refresh token and invalidate session
+      description: >
+        Marks the provided refresh token as revoked in the database.
+        The associated access token remains valid until its 15-minute expiry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '200':
+          description: Logged out successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: Logged out successfully
+        '400':
+          description: Missing refresh token in request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Exchange refresh token for new access + refresh token pair
+      description: >
+        Validates the provided refresh token (checks DB for non-revoked, non-expired).
+        Issues a new access token and rotates the refresh token (old one is revoked).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: New token pair issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthTokens'
+        '400':
+          description: Refresh token missing from request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Refresh token expired, revoked, or invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: REFRESH_TOKEN_INVALID
+                  message: Refresh token is expired or has been revoked
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ─────────────────────────────────────────────────────────────
+  # TENANTS
+  # ─────────────────────────────────────────────────────────────
+  /tenants:
+    get:
+      tags: [Tenants]
+      summary: List all tenants (SuperAdmin only)
+      parameters:
+        - $ref: '#/components/parameters/queryCursor'
+        - $ref: '#/components/parameters/queryLimit'
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [active, inactive, all]
+            default: active
+      responses:
+        '200':
+          description: Paginated tenant list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tenant'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Tenants]
+      summary: Create a new tenant with initial admin account (SuperAdmin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequest'
+            example:
+              name: Acme Warehouse Co.
+              slug: acme-warehouse
+              adminEmail: admin@acme-warehouse.com
+              adminPassword: Admin#Secure1
+      responses:
+        '201':
+          description: Tenant and admin user created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Tenant'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Tenant slug already taken
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: SLUG_ALREADY_EXISTS
+                  message: A tenant with this slug already exists
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tenants/{id}:
+    get:
+      tags: [Tenants]
+      summary: Get tenant by ID
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      responses:
+        '200':
+          description: Tenant details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Tenant'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Tenants]
+      summary: Update tenant name or active status (SuperAdmin only)
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  example: Acme Global Warehousing
+                isActive:
+                  type: boolean
+                  example: false
+      responses:
+        '200':
+          description: Tenant updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Tenant'
+        '400':
+          description: Invalid fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ─────────────────────────────────────────────────────────────
+  # PRODUCTS
+  # ─────────────────────────────────────────────────────────────
+  /products:
+    get:
+      tags: [Products]
+      summary: List products for current tenant with cursor-based pagination
+      parameters:
+        - $ref: '#/components/parameters/queryCursor'
+        - $ref: '#/components/parameters/queryLimit'
+        - $ref: '#/components/parameters/querySort'
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [active, inactive, all]
+            default: active
+        - in: query
+          name: search
+          schema:
+            type: string
+          description: Search products by name or SKU (case-insensitive prefix match)
+          example: WH-SHELF
+      responses:
+        '200':
+          description: Paginated product list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Product'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+              example:
+                success: true
+                data:
+                  - id: clr2product00001
+                    tenantId: clr0tenant000001
+                    sku: WH-SHELF-001
+                    name: Heavy-Duty Steel Shelving Unit
+                    basePrice: '12500.00'
+                    unit: pcs
+                    isActive: true
+                    createdAt: '2024-01-15T09:00:00.000Z'
+                meta:
+                  hasMore: true
+                  nextCursor: eyJpZCI6ImNscjJwcm9kdWN0MDAwMDEiLCJjcmVhdGVkQXQiOiIyMDI0LTAxLTE1VDA5OjAwOjAwLjAwMFoifQ==
+                  total: 247
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Products]
+      summary: Create a new product (TenantAdmin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProductRequest'
+            example:
+              sku: WH-SHELF-002
+              name: Adjustable Pallet Rack
+              description: Heavy-duty adjustable pallet racking system
+              basePrice: '45000.00'
+              unit: set
+      responses:
+        '201':
+          description: Product created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Product'
+        '400':
+          description: Invalid or missing fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: SKU already exists for this tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: SKU_ALREADY_EXISTS
+                  message: A product with SKU 'WH-SHELF-002' already exists in this tenant
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /products/{id}:
+    get:
+      tags: [Products]
+      summary: Get product by ID (tenant-scoped)
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      responses:
+        '200':
+          description: Product details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Product'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    put:
+      tags: [Products]
+      summary: Replace product data (TenantAdmin only)
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProductRequest'
+      responses:
+        '200':
+          description: Product updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Product'
+        '400':
+          description: Invalid fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: SKU conflict with another product in this tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [Products]
+      summary: Soft-delete (archive) a product (TenantAdmin only)
+      description: Sets isActive = false. Does not remove inventory records.
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      responses:
+        '200':
+          description: Product archived
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: Product archived successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ─────────────────────────────────────────────────────────────
+  # INVENTORY
+  # ─────────────────────────────────────────────────────────────
+  /inventory:
+    get:
+      tags: [Inventory]
+      summary: List inventory items for current tenant
+      parameters:
+        - $ref: '#/components/parameters/queryCursor'
+        - $ref: '#/components/parameters/queryLimit'
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [ACTIVE, RESERVED, DEAD_STOCK, DEPLETED, all]
+            default: ACTIVE
+        - in: query
+          name: locationId
+          schema:
+            type: string
+          example: clr4location0001
+        - in: query
+          name: productId
+          schema:
+            type: string
+          example: clr2product00001
+        - in: query
+          name: sort
+          schema:
+            type: string
+            enum: [arrivedAt, -arrivedAt, quantity, -quantity, -createdAt]
+            default: -arrivedAt
+      responses:
+        '200':
+          description: Inventory list with pagination
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InventoryItem'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /inventory/{id}:
+    get:
+      tags: [Inventory]
+      summary: Get inventory item details by ID
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      responses:
+        '200':
+          description: Inventory item with product details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/InventoryItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Inventory]
+      summary: Manually adjust inventory quantity (WarehouseManager or TenantAdmin)
+      description: >
+        Sets quantity to an absolute value (not delta). Cannot reduce below
+        current reservedQty. Writes audit log entry with reason.
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjustInventoryRequest'
+            example:
+              quantity: 180
+              reason: Physical count correction after quarterly audit
+      responses:
+        '200':
+          description: Inventory quantity adjusted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/InventoryItem'
+        '400':
+          description: Invalid quantity or missing reason
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: New quantity would be less than currently reserved quantity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: QUANTITY_BELOW_RESERVED
+                  message: Cannot set quantity to 5 — 10 units are currently reserved
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ─────────────────────────────────────────────────────────────
+  # TRANSFERS
+  # ─────────────────────────────────────────────────────────────
+  /transfers:
+    post:
+      tags: [Transfers]
+      summary: Create an atomic inventory transfer between two locations
+      description: >
+        Acquires a Redis Redlock distributed lock on the source location to
+        prevent concurrent overselling. Runs within a Prisma SERIALIZABLE
+        transaction. Returns 409 if any item has insufficient available inventory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTransferRequest'
+            example:
+              fromLocationId: clr4location0001
+              toLocationId: clr4location0002
+              notes: Monthly branch restock
+              items:
+                - productId: clr2product00001
+                  quantity: 25
+                - productId: clr2product00002
+                  quantity: 10
+      responses:
+        '201':
+          description: Transfer created — inventory reserved at source location
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Transfer'
+        '400':
+          description: Invalid request fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Location or product not found in this tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Insufficient available inventory for one or more items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: INSUFFICIENT_INVENTORY
+                  message: Insufficient inventory for transfer
+                  details:
+                    failures:
+                      - productId: clr2product00001
+                        requested: 25
+                        available: 12
+        '422':
+          description: Same source and destination, or invalid item list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: SAME_LOCATION
+                  message: Source and destination locations must be different
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags: [Transfers]
+      summary: List transfers for current tenant
+      parameters:
+        - $ref: '#/components/parameters/queryCursor'
+        - $ref: '#/components/parameters/queryLimit'
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [PENDING, IN_PROGRESS, COMPLETED, CANCELLED, FAILED, all]
+        - in: query
+          name: sort
+          schema:
+            type: string
+            enum: [createdAt, -createdAt]
+            default: -createdAt
+      responses:
+        '200':
+          description: Paginated transfer list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Transfer'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /transfers/{id}:
+    get:
+      tags: [Transfers]
+      summary: Get transfer details with all transfer items
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      responses:
+        '200':
+          description: Transfer details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Transfer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /transfers/{id}/complete:
+    patch:
+      tags: [Transfers]
+      summary: Complete a transfer — atomically moves inventory from source to destination
+      description: >
+        Marks the transfer as COMPLETED. Decrements source quantity, increments
+        destination quantity. Acquires Redlock on source location.
+        Only PENDING or IN_PROGRESS transfers can be completed.
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      responses:
+        '200':
+          description: Transfer completed — inventory moved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Transfer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Transfer is already completed or cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: TRANSFER_ALREADY_FINALIZED
+                  message: This transfer has already been completed
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /transfers/{id}/cancel:
+    patch:
+      tags: [Transfers]
+      summary: Cancel a pending transfer and release inventory reservations
+      description: >
+        Marks the transfer as CANCELLED. Releases all reservedQty that was
+        held at the source location. Only PENDING or IN_PROGRESS transfers
+        can be cancelled.
+      parameters:
+        - $ref: '#/components/parameters/pathId'
+      responses:
+        '200':
+          description: Transfer cancelled — reserved inventory released
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Transfer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Cannot cancel a completed transfer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: TRANSFER_ALREADY_FINALIZED
+                  message: Completed transfers cannot be cancelled
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ─────────────────────────────────────────────────────────────
+  # REPORTS
+  # ─────────────────────────────────────────────────────────────
+  /reports/dead-stock:
+    get:
+      tags: [Reports]
+      summary: Dead stock report — items eligible for or currently in decay
+      parameters:
+        - $ref: '#/components/parameters/queryCursor'
+        - $ref: '#/components/parameters/queryLimit'
+        - in: query
+          name: locationId
+          schema:
+            type: string
+          description: Filter by specific warehouse location
+        - in: query
+          name: minDaysInStock
+          schema:
+            type: integer
+            default: 30
+          description: Minimum days since arrival to include in report
+      responses:
+        '200':
+          description: Dead stock report with decay metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/InventoryItem'
+                        - type: object
+                          properties:
+                            daysInStock:
+                              type: integer
+                              example: 45
+                            potentialLoss:
+                              type: string
+                              description: basePrice - currentPrice per unit * quantity
+                              example: '15000.00'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /reports/inventory-summary:
+    get:
+      tags: [Reports]
+      summary: Aggregate inventory statistics by location for current tenant
+      responses:
+        '200':
+          description: Inventory summary statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      totalProducts:
+                        type: integer
+                        example: 247
+                      totalItems:
+                        type: integer
+                        example: 15420
+                      totalValue:
+                        type: string
+                        example: '45820000.00'
+                      deadStockItems:
+                        type: integer
+                        example: 23
+                      pendingTransfers:
+                        type: integer
+                        example: 5
+                      locations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            locationId:
+                              type: string
+                              example: clr4location0001
+                            locationName:
+                              type: string
+                              example: Main Warehouse
+                            totalItems:
+                              type: integer
+                              example: 8200
+                            totalValue:
+                              type: string
+                              example: '24000000.00'
+                            deadStockCount:
+                              type: integer
+                              example: 12
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'

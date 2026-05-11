@@ -1,0 +1,454 @@
+================================================================================
+LEANSTOCK — DATABASE SCHEMA DESIGN
+Version 1.0 | May 2026
+================================================================================
+
+1. ENTITY RELATIONSHIP DIAGRAM (ASCII)
+================================================================================
+
+ tenants
+ ┌─────────────────────────┐
+ │ id (PK)                 │
+ │ name                    │
+ │ slug (UNIQUE)           │
+ │ isActive                │
+ │ createdAt               │
+ │ updatedAt               │
+ └────────────┬────────────┘
+              │ 1
+              │
+      ┌───────┼───────────────────┬──────────────────────┐
+      │       │                   │                      │
+      │ N     │ N                 │ N                    │ N
+ ┌────▼──────────────┐  ┌────────▼───────────┐  ┌──────▼──────────────┐
+ │ users             │  │ products           │  │ locations           │
+ │ id (PK)           │  │ id (PK)            │  │ id (PK)             │
+ │ tenantId (FK) ────┤  │ tenantId (FK) ─────┤  │ tenantId (FK) ──────┤
+ │ email (UNIQUE)    │  │ sku                │  │ name                │
+ │ passwordHash      │  │ name               │  │ address             │
+ │ role (ENUM)       │  │ description        │  │ lat                 │
+ │ isActive          │  │ basePrice          │  │ lng                 │
+ │ createdAt         │  │ unit               │  │ isActive            │
+ │ updatedAt         │  │ isActive           │  │ createdAt           │
+ └────┬──────────────┘  │ createdAt          │  │ updatedAt           │
+      │                 │ updatedAt          │  └──────┬──┬───────────┘
+      │ 1               │ UNIQUE(tenantId,   │         │  │
+      │                 │        sku)        │         │  │
+ ┌────▼──────────────┐  └────────┬───────────┘         │  │
+ │ refresh_tokens    │           │ 1                   │  │
+ │ id (PK)           │           │                     │  │
+ │ userId (FK)       │      ┌────▼────────────────┐    │  │
+ │ token (UNIQUE)    │      │ inventory_items     │◄───┘  │
+ │ isRevoked         │      │ id (PK)             │       │
+ │ expiresAt         │      │ tenantId (FK)       │       │
+ │ createdAt         │      │ productId (FK)      │       │
+ └───────────────────┘      │ locationId (FK) ◄───────────┘
+                            │ quantity            │
+                            │ reservedQty         │
+                            │ currentPrice        │
+                            │ discountPct         │
+                            │ status (ENUM)       │
+                            │ arrivedAt           │
+                            │ lastDecayAt         │
+                            │ createdAt           │
+                            │ updatedAt           │
+                            │ UNIQUE(tenantId,    │
+                            │   productId,        │
+                            │   locationId)       │
+                            └─────────────────────┘
+
+ locations (continued)
+      │ 1 (fromLocation)       │ 1 (toLocation)
+      └──────────┐             └──────────┐
+                 │                        │
+ ┌───────────────▼────────────────────────▼─────────┐
+ │ transfers                                         │
+ │ id (PK)                                          │
+ │ tenantId (FK)                                    │
+ │ fromLocationId (FK → locations)                  │
+ │ toLocationId (FK → locations)                    │
+ │ status (ENUM)                                    │
+ │ notes                                            │
+ │ createdAt                                        │
+ │ updatedAt                                        │
+ │ completedAt                                      │
+ └────────────────────────┬─────────────────────────┘
+                          │ 1
+                          │ N
+               ┌──────────▼─────────────┐
+               │ transfer_items         │
+               │ id (PK)                │
+               │ transferId (FK)        │
+               │ productId              │
+               │ quantity               │
+               │ createdAt              │
+               └────────────────────────┘
+
+ tenants (continued)
+      │ 1
+      │ N
+ ┌────▼──────────────────┐     ┌─────────────────────────┐
+ │ dead_stock_rules      │     │ audit_logs              │
+ │ id (PK)               │     │ id (PK)                 │
+ │ tenantId (FK)         │     │ tenantId (FK, nullable) │
+ │ daysThreshold         │     │ userId (FK, nullable)   │
+ │ decayPct              │     │ action                  │
+ │ intervalHours         │     │ entityType              │
+ │ maxDiscountPct        │     │ entityId                │
+ │ isActive              │     │ oldData (JSON)          │
+ │ createdAt             │     │ newData (JSON)          │
+ │ updatedAt             │     │ ipAddress               │
+ └───────────────────────┘     │ userAgent               │
+                               │ createdAt               │
+                               └─────────────────────────┘
+
+Relationships summary:
+  tenants     1─N  users
+  tenants     1─N  products
+  tenants     1─N  locations
+  tenants     1─N  transfers
+  tenants     1─N  dead_stock_rules
+  tenants     1─N  audit_logs (nullable)
+  users       1─N  refresh_tokens
+  users       1─N  audit_logs (nullable)
+  products    1─N  inventory_items
+  locations   1─N  inventory_items
+  locations   1─N  transfers (as fromLocation)
+  locations   1─N  transfers (as toLocation)
+  transfers   1─N  transfer_items
+
+================================================================================
+2. COMPLETE PRISMA SCHEMA
+================================================================================
+
+// prisma/schema.prisma
+// Source of truth for LeanStock database schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  TENANT_ADMIN
+  WAREHOUSE_MANAGER
+  VIEWER
+}
+
+enum TransferStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+enum ItemStatus {
+  ACTIVE
+  RESERVED
+  DEAD_STOCK
+  DEPLETED
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CORE MODELS
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users          User[]
+  products       Product[]
+  locations      Location[]
+  transfers      Transfer[]
+  deadStockRules DeadStockRule[]
+  auditLogs      AuditLog[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  tenantId     String?
+  email        String   @unique
+  passwordHash String
+  role         UserRole @default(VIEWER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant        Tenant?        @relation(fields: [tenantId], references: [id])
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]
+
+  @@index([tenantId])
+  @@index([email])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  isRevoked Boolean  @default(false)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  tenantId    String
+  sku         String
+  name        String
+  description String?
+  basePrice   Decimal  @db.Decimal(10, 2)
+  unit        String   @default("pcs")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  inventoryItems InventoryItem[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId])
+  @@index([tenantId, createdAt, id])
+  @@index([tenantId, isActive, createdAt, id])
+  @@map("products")
+}
+
+model Location {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  address   String?
+  lat       Float?
+  lng       Float?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  inventoryItems InventoryItem[]
+  transfersFrom  Transfer[]      @relation("TransferFrom")
+  transfersTo    Transfer[]      @relation("TransferTo")
+
+  @@index([tenantId])
+  @@map("locations")
+}
+
+model InventoryItem {
+  id           String     @id @default(cuid())
+  tenantId     String
+  productId    String
+  locationId   String
+  quantity     Int        @default(0)
+  reservedQty  Int        @default(0)
+  currentPrice Decimal    @db.Decimal(10, 2)
+  discountPct  Float      @default(0.0)
+  status       ItemStatus @default(ACTIVE)
+  arrivedAt    DateTime   @default(now())
+  lastDecayAt  DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  product  Product  @relation(fields: [productId], references: [id])
+  location Location @relation(fields: [locationId], references: [id])
+
+  @@unique([tenantId, productId, locationId])
+  @@index([tenantId])
+  @@index([tenantId, productId, quantity])
+  @@index([tenantId, status, arrivedAt, id])
+  @@index([tenantId, createdAt, id])
+  @@map("inventory_items")
+}
+
+model Transfer {
+  id             String         @id @default(cuid())
+  tenantId       String
+  fromLocationId String
+  toLocationId   String
+  status         TransferStatus @default(PENDING)
+  notes          String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  completedAt    DateTime?
+
+  tenant       Tenant         @relation(fields: [tenantId], references: [id])
+  fromLocation Location       @relation("TransferFrom", fields: [fromLocationId], references: [id])
+  toLocation   Location       @relation("TransferTo", fields: [toLocationId], references: [id])
+  items        TransferItem[]
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([tenantId, createdAt, id])
+  @@map("transfers")
+}
+
+model TransferItem {
+  id         String   @id @default(cuid())
+  transferId String
+  productId  String
+  quantity   Int
+  createdAt  DateTime @default(now())
+
+  transfer Transfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@index([transferId])
+  @@map("transfer_items")
+}
+
+model DeadStockRule {
+  id             String   @id @default(cuid())
+  tenantId       String
+  daysThreshold  Int      @default(30)
+  decayPct       Float    @default(10.0)
+  intervalHours  Int      @default(72)
+  maxDiscountPct Float    @default(80.0)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@map("dead_stock_rules")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  tenantId   String?
+  userId     String?
+  action     String
+  entityType String
+  entityId   String
+  oldData    Json?
+  newData    Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+  user   User?   @relation(fields: [userId], references: [id])
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+================================================================================
+3. MIGRATION STRATEGY
+================================================================================
+
+Tool: Prisma Migrate (prisma migrate dev / prisma migrate deploy)
+
+Development workflow:
+  1. Edit prisma/schema.prisma
+  2. Run: npx prisma migrate dev --name describe_change
+     → Generates SQL migration file in prisma/migrations/{timestamp}_{name}/
+     → Applies migration to dev DB
+     → Re-generates Prisma Client
+  3. Commit both schema.prisma and migrations/ directory
+  4. PR reviewers see exact SQL diff of the schema change
+
+Production deployment:
+  1. CI/CD runs: npx prisma migrate deploy
+     → Applies only pending migrations (skips already-applied ones)
+     → Does NOT prompt for confirmation (safe for CI)
+     → Fails fast if a migration was modified after being applied
+  2. Migration files are immutable once merged to main
+
+Handling schema changes without data loss:
+  - Adding nullable columns: safe, no default required
+  - Adding NOT NULL columns: use @default() in schema; Prisma generates
+    ALTER TABLE ... ADD COLUMN ... DEFAULT ... then removes default after backfill
+  - Dropping columns: two-step — (1) mark optional in app code, (2) drop in next PR
+  - Renaming: create new column, backfill, dual-read/write, drop old column
+  - Index changes: Prisma generates CREATE INDEX CONCURRENTLY equivalent;
+    note: Prisma does not use CONCURRENTLY by default — add manually for large tables
+
+================================================================================
+4. THE "NASTY QUERY" — Nearest Location with Sufficient Inventory
+================================================================================
+
+Business scenario:
+  Given a product_id and required quantity, find the nearest warehouse location
+  (by lat/lng Haversine distance) that has sufficient available inventory.
+  Used when a WarehouseManager needs to initiate a transfer from the closest
+  stocked location to the destination.
+
+SQL query (executed via Prisma $queryRaw only if needed, but below is the
+reference for index planning — actual app uses Prisma ORM joins):
+
+  SELECT
+    l.id           AS location_id,
+    l.name         AS location_name,
+    ii.quantity - ii.reserved_qty AS available_qty,
+    (
+      6371 * acos(
+        cos(radians($targetLat)) * cos(radians(l.lat))
+        * cos(radians(l.lng) - radians($targetLng))
+        + sin(radians($targetLat)) * sin(radians(l.lat))
+      )
+    ) AS distance_km
+  FROM inventory_items ii
+  JOIN locations l ON l.id = ii.location_id
+  WHERE
+    ii.tenant_id = $1
+    AND ii.product_id = $2
+    AND ii.status = 'ACTIVE'
+    AND (ii.quantity - ii.reserved_qty) >= $3
+    AND l.is_active = true
+    AND l.lat IS NOT NULL
+    AND l.lng IS NOT NULL
+  ORDER BY distance_km ASC
+  LIMIT 1;
+
+Index Strategy:
+  Primary filter index (eliminates most rows before distance calc):
+    @@index([tenantId, productId, quantity])  — on inventory_items
+    Maps to: WHERE tenant_id = $1 AND product_id = $2
+    Then filters quantity - reserved_qty >= threshold (can't index expressions directly)
+
+  To index the availability expression, add a generated column in future:
+    ALTER TABLE inventory_items
+    ADD COLUMN available_qty INT GENERATED ALWAYS AS (quantity - reserved_qty) STORED;
+    CREATE INDEX idx_inventory_available ON inventory_items(tenant_id, product_id, available_qty)
+    WHERE status = 'ACTIVE';
+
+  Geospatial: Pure Haversine in SQL avoids PostGIS dependency.
+  For scale (>10k locations), PostGIS with geography type and
+  ST_DWithin(geography, geography, meters) with a GiST index becomes necessary.
+
+EXPLAIN ANALYZE prediction (estimated, 10k inventory_items, 500 locations):
+  Index Scan on inventory_items (tenant_id, product_id, quantity)
+    Rows removed by filter: ~50 (wrong tenant/product)
+    Remaining: ~20 candidate items
+  Hash Join with locations (small table, fits in work_mem)
+    Nested loop on 20 items
+  Sort on distance_km (in-memory, 20 rows)
+  Total estimated cost: 0.00..12.50 rows=1 width=72
+  Expected execution: <5ms at this scale
+  Degrades gracefully: still <50ms at 1M inventory_items with proper indexes

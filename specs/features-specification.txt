@@ -1,0 +1,199 @@
+================================================================================
+LEANSTOCK — FEATURES SPECIFICATION
+Inventory Management System with Multi-Tenancy
+Version 1.0 | May 2026
+================================================================================
+
+1. OVERVIEW
+-----------
+LeanStock is a SaaS inventory management platform that serves multiple business
+tenants on a single PostgreSQL database using row-level tenant isolation. Each
+tenant operates independently with custom dead-stock decay rules, role-based
+staff access, and atomic inventory transfers between warehouse locations.
+
+================================================================================
+2. USER ROLES
+================================================================================
+
+2.1 SuperAdmin
+--------------
+Platform-level administrator. Not bound to any tenant. Created manually at
+bootstrap. Can operate across all tenants for administrative purposes.
+
+2.2 TenantAdmin
+---------------
+Top-level administrator within a single tenant organization. Manages users,
+locations, products, and decay configuration for their own tenant only.
+
+2.3 WarehouseManager
+--------------------
+Operational staff managing day-to-day inventory movements and adjustments
+within the tenant. Cannot modify users, products, or system configuration.
+
+2.4 Viewer
+----------
+Read-only consumer of inventory data and reports. Useful for auditors,
+external stakeholders, or executive dashboards.
+
+================================================================================
+3. FEATURE LIST BY ROLE
+================================================================================
+
+3.1 SuperAdmin Features
+  - Create new tenant with initial TenantAdmin account
+  - List all tenants with pagination (cursor-based)
+  - View tenant details and metrics
+  - Activate / deactivate / soft-delete tenants
+  - Access cross-tenant audit logs
+  - Manage global dead-stock rule defaults
+
+3.2 TenantAdmin Features
+  - Invite users to own tenant (assign TENANT_ADMIN, WAREHOUSE_MANAGER, VIEWER)
+  - Deactivate users within own tenant
+  - Create, update, archive warehouse locations
+  - Create, update, archive products with SKU management
+  - Configure dead-stock decay rules (daysThreshold, decayPct, intervalHours, maxDiscountPct)
+  - View all inventory reports for own tenant
+  - Export inventory snapshot (JSON format)
+  - Adjust inventory quantities with mandatory audit reason
+  - View audit log for own tenant
+
+3.3 WarehouseManager Features
+  - View product catalog for own tenant (read)
+  - View inventory levels across all locations (read)
+  - Create inventory transfers between two locations (atomic)
+  - Update transfer status to IN_PROGRESS
+  - Complete a transfer (physically confirmed, moves inventory)
+  - Cancel a pending or in-progress transfer (releases reservation)
+  - Adjust inventory quantity with audit reason
+  - View transfer history with filtering by status, location, date
+  - View dead-stock report (items eligible for decay)
+
+3.4 Viewer Features
+  - View product catalog (read-only, paginated)
+  - View inventory levels across all locations (read-only)
+  - View transfer history (read-only)
+  - View dead-stock report (read-only)
+  - No create / update / delete access on any resource
+
+================================================================================
+4. BUSINESS WORKFLOWS
+================================================================================
+
+4.1 Inventory Transfer Flow (Checkout / Stock Reservation)
+-----------------------------------------------------------
+The critical path that must prevent overselling across concurrent requests.
+
+Step 1:  Client sends POST /api/v1/transfers
+         Body: { fromLocationId, toLocationId, items: [{productId, quantity}] }
+Step 2:  Validate: fromLocationId != toLocationId (422 if same)
+Step 3:  System acquires Redis Redlock on key:
+           "lock:inventory:{tenantId}:{fromLocationId}"
+         Timeout: 10 seconds. If lock not acquired → 503 Service Unavailable
+Step 4:  Begin Prisma $transaction with SERIALIZABLE isolation level
+Step 5:  Within transaction, fetch InventoryItem for each productId at source:
+           WHERE tenantId = $1 AND productId = $2 AND locationId = $3
+Step 6:  For each item: availableQty = quantity - reservedQty
+         If availableQty < requested → collect failure, continue checking all items
+Step 7:  If any failure → rollback, release lock, return 409 Conflict with details:
+           { failures: [{ productId, requested, available }] }
+Step 8:  No failures → increment reservedQty on each InventoryItem
+Step 9:  Create Transfer record (status = PENDING)
+Step 10: Create TransferItem records for each product
+Step 11: Commit transaction
+Step 12: Release Redlock
+Step 13: Write AuditLog entry (outside transaction, best-effort)
+Step 14: Return 201 with Transfer object
+
+4.2 Transfer Completion (Physical Move Confirmed)
+--------------------------------------------------
+Step 1:  PATCH /api/v1/transfers/{id}/complete
+Step 2:  Validate Transfer exists, belongs to tenant, status is PENDING or IN_PROGRESS
+         If COMPLETED or CANCELLED → 409 Conflict
+Step 3:  Acquire Redlock on source location (same key as creation)
+Step 4:  Begin Prisma $transaction (SERIALIZABLE)
+Step 5:  For each TransferItem:
+         a. Decrement source InventoryItem.quantity by item.quantity
+         b. Decrement source InventoryItem.reservedQty by item.quantity
+         c. Find destination InventoryItem (WHERE productId, locationId = toLocation)
+            If not found → create with quantity = item.quantity, currentPrice = basePrice
+            If found → increment quantity by item.quantity
+Step 6:  Update Transfer.status = COMPLETED, Transfer.completedAt = NOW()
+Step 7:  Commit transaction
+Step 8:  Release Redlock
+Step 9:  Write AuditLog entry
+
+4.3 Transfer Cancellation
+--------------------------
+Step 1:  PATCH /api/v1/transfers/{id}/cancel
+Step 2:  Validate Transfer status is PENDING or IN_PROGRESS
+         If COMPLETED → 409 Conflict
+Step 3:  Begin Prisma $transaction
+Step 4:  For each TransferItem: decrement source InventoryItem.reservedQty
+Step 5:  Update Transfer.status = CANCELLED
+Step 6:  Commit transaction
+Step 7:  Write AuditLog entry
+
+4.4 Dead Stock Decay Process (Background Cron)
+-----------------------------------------------
+Node-cron job scheduled: "0 * * * *" (every hour on the hour).
+For each tenant, fetches active DeadStockRule.
+
+For each active rule:
+  daysThreshold:  minimum days item must be in stock before decay starts (default 30)
+  decayPct:       percentage discount applied per interval (default 10.0)
+  intervalHours:  minimum hours between decay applications (default 72)
+  maxDiscountPct: ceiling discount percentage (default 80.0)
+
+Step 1:  Query InventoryItems WHERE:
+           tenantId = $tenantId
+           AND status IN ('ACTIVE', 'RESERVED')
+           AND arrivedAt <= NOW() - INTERVAL '$daysThreshold days'
+           AND (lastDecayAt IS NULL OR lastDecayAt <= NOW() - INTERVAL '$intervalHours hours')
+Step 2:  For each matching item:
+         a. newDiscountPct = MIN(currentDiscountPct + decayPct, maxDiscountPct)
+         b. newPrice = ROUND(basePrice * (1 - newDiscountPct / 100), 2)
+         c. newStatus = (newDiscountPct >= maxDiscountPct) ? 'DEAD_STOCK' : item.status
+         d. UPDATE InventoryItem SET discountPct, currentPrice, lastDecayAt, status
+Step 3:  Write one AuditLog entry per updated item
+Step 4:  Log summary: { tenantId, itemsProcessed, totalDecayed }
+
+================================================================================
+5. CONSTRAINTS & BUSINESS RULES
+================================================================================
+
+5.1 Inventory Constraints
+  - Cannot transfer more than (quantity - reservedQty) of any product
+  - Minimum transfer quantity per line item: 1 unit
+  - Self-transfer (fromLocation == toLocation) rejected with 422
+  - Product SKU must be unique within a tenant (cross-tenant uniqueness not enforced)
+  - Soft-delete products and locations via isActive flag; no hard deletes
+  - Cannot transfer from/to an inactive location
+
+5.2 Financial Constraints
+  - Prices stored as Decimal(10,2) — never JavaScript float arithmetic
+  - currentPrice cannot exceed product.basePrice (decay only goes down)
+  - discountPct ceiling enforced by maxDiscountPct in DeadStockRule
+  - Dead stock at maxDiscountPct remains at that price; does not go to 0
+
+5.3 Multi-Tenancy Isolation
+  - Every database query includes WHERE tenantId = $currentTenantId
+  - A user cannot access resources belonging to a different tenant
+  - SuperAdmin bypasses tenant filter but must explicitly specify tenantId in path
+  - Deleting a tenant soft-deletes all child records (cascades via isActive)
+  - JWT payload includes { userId, tenantId, role }; tenantId extracted server-side
+
+5.4 Authentication Constraints
+  - Password: minimum 8 chars, at least 1 uppercase letter, 1 digit, 1 special char
+  - Access tokens expire in 15 minutes
+  - Refresh tokens expire in 7 days; rotated on use (old revoked, new issued)
+  - Maximum 5 auth attempts per IP per minute (Redis sliding window)
+  - Email normalized to lowercase before storage and lookup
+  - Password comparison uses bcrypt timing-safe compare
+
+5.5 Data Integrity
+  - All inventory/transfer operations wrapped in Prisma $transaction (SERIALIZABLE)
+  - AuditLog is append-only: no updates, no deletes allowed at application level
+  - Transfer cannot be completed or cancelled more than once
+  - InventoryItem.reservedQty can never exceed InventoryItem.quantity
+  - Dead stock decay is idempotent: re-running within intervalHours has no effect

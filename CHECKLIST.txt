@@ -1,0 +1,120 @@
+================================================================================
+LEANSTOCK — SUBMISSION CHECKLIST
+================================================================================
+
+ASSIGNMENT 1: SPECIFICATION DOCUMENTS
+---------------------------------------
+[x] specs/features-specification.txt
+    [x] All 4 roles defined (SuperAdmin, TenantAdmin, WarehouseManager, Viewer)
+    [x] Feature list per role with bullet points
+    [x] Checkout flow documented step-by-step
+    [x] Inventory transfer flow documented step-by-step
+    [x] Dead stock decay process documented
+    [x] All constraints and business rules documented
+
+[x] specs/architecture.txt
+    [x] Tech Stack Table with justification for Express.js event loop
+    [x] Folder structure ASCII tree
+    [x] Environment strategy with Zod validation on startup
+    [x] Cursor-based pagination explained with OFFSET comparison
+    [x] JWT secret rotation plan documented
+
+[x] specs/database-schema.txt
+    [x] ASCII ERD diagram with all 10 entities and relationships
+    [x] Complete schema.prisma with all models, enums, relations, @@index
+    [x] Multi-tenancy via row-level tenant_id (not schema-per-tenant)
+    [x] Migration strategy with Prisma Migrate documented
+    [x] "Nasty Query" documented with SQL + indexing strategy + EXPLAIN ANALYZE prediction
+
+[x] specs/openapi.yaml — VALIDATE IN editor.swagger.io BEFORE SUBMISSION
+    [x] Valid OpenAPI 3.0.3 structure
+    [x] All 6 endpoint groups: Auth, Tenants, Products, Inventory, Transfers, Reports
+    [x] Realistic examples on all schemas (not "string" placeholders)
+    [x] Error responses: 400, 401, 403, 404, 409, 422, 429, 500 per endpoint
+    [x] Cursor-based pagination on all list endpoints
+    [x] Bearer JWT security scheme defined and applied
+
+[x] specs/security-analysis.txt
+    [x] STRIDE analysis: all 5 threat categories covered
+    [x] JWT secret rotation plan (zero-downtime dual-secret strategy)
+    [x] Prisma prepared statements (zero SQL injection surface)
+    [x] Audit log table structure (append-only, who/what/when)
+    [x] Redis sliding-window rate limiting (5 req/min auth, 100 req/min public)
+    [x] RBAC middleware design documented
+    [x] Secret management: env validation on startup, no hardcoded keys
+
+[x] specs/project-structure.txt
+    [x] ASCII tree with exact folder hierarchy
+    [x] One-line comment per folder explaining purpose
+
+ASSIGNMENT 2: CODE IMPLEMENTATION
+------------------------------------
+[x] Infrastructure
+    [x] docker-compose.yml with PostgreSQL 15 + Redis 7
+    [x] .env and .env.example (no real passwords)
+    [x] package.json with scripts: dev, test, migrate, prisma:generate, lint
+    [x] README.md with setup instructions
+
+[x] Environment Validation (MANDATORY)
+    [x] src/config/env.js — Zod schema validates all env vars
+    [x] App refuses to start if JWT secrets < 32 chars or DATABASE_URL missing
+    [x] process.exit(1) with descriptive errors per missing variable
+
+[x] Authentication — 100% COMPLETE
+    [x] POST /auth/register — email validation, password strength (8+, upper, digit, special)
+    [x] POST /auth/login — bcrypt verify → access JWT (15min) + refresh JWT (7d)
+    [x] POST /auth/logout — refresh token marked as revoked in DB
+    [x] POST /auth/refresh — exchange refresh → new access token (token rotation)
+    [x] bcrypt hashing with configurable salt rounds
+    [x] RBAC middleware: requireRole() factory covers all 4 roles
+    [x] Rate limiting: Redis sliding-window on /auth/login and /auth/register (5/min per IP)
+    [x] CORS configured without wildcard in production
+
+[x] Core Business Logic
+    [x] Multi-tenant product catalog: CRUD with tenantId filter on every query
+    [x] Cursor-based pagination on GET /products
+    [x] Atomic inventory transfer: POST /transfers with Redis Redlock + Prisma $transaction SERIALIZABLE
+    [x] Transfer complete: atomic inventory move across locations
+    [x] Transfer cancel: releases reserved inventory
+    [x] Dead stock decay: node-cron hourly job with configurable rules (not hardcoded 10%)
+    [x] Tenant isolation: every DB query includes WHERE tenantId = $1
+
+[x] Track-Specific Requirements (LeanStock)
+    [x] SELECT FOR UPDATE equivalent via Redis Redlock in transferService.js (// COMPLEXITY_REQ_1)
+    [x] Dead stock decay with configurable rules in deadStockService.js (// COMPLEXITY_REQ_2)
+    [x] Tenant isolation on every query (// COMPLEXITY_REQ_3)
+    [x] Zero raw SQL — Prisma ORM only throughout
+
+[x] API Documentation
+    [x] swagger-ui-express serving specs/openapi.yaml at /api/docs
+    [x] All implemented endpoints match openapi.yaml schemas
+    [x] Standardized errors: 400/401/403/404/409/422/500 on all endpoints
+
+[x] Testing
+    [x] Unit tests: calculateDecay() formula (7 cases), pagination cursor round-trip
+    [x] Integration test: overselling impossible (409 when insufficient inventory)
+    [x] Integration test: transfer atomically moves inventory
+    [x] Integration test: cancelling transfer releases reserved inventory
+    [x] Auth integration: protected endpoints reject missing/invalid tokens (401)
+    [x] Auth integration: role restrictions return 403 for unauthorized roles
+    [x] Tenant isolation: Tenant B cannot see Tenant A products
+
+[x] CI/CD
+    [x] .github/workflows/ci.yml — lint + unit tests + integration tests + Docker build
+    [x] PostgreSQL and Redis service containers in CI
+    [x] Failing tests make build red
+
+VALIDATION STEPS TO PERFORM BEFORE SUBMISSION
+-----------------------------------------------
+[ ] Paste specs/openapi.yaml into editor.swagger.io — verify 0 errors
+[ ] Run: cd leanstock && docker compose up -d && npm run migrate && npm test
+[ ] Verify all tests pass
+[ ] Verify Swagger UI loads at http://localhost:3000/api/docs
+[ ] Test auth flow in Postman: register → login → access protected endpoint → refresh → logout
+[ ] Test transfer flow in Postman: create transfer → verify reservedQty → complete → verify inventory moved
+
+COMPLEXITY REQUIREMENT TAGS IN CODE
+--------------------------------------
+COMPLEXITY_REQ_1: src/services/transferService.js — Redis Redlock + SERIALIZABLE transaction
+COMPLEXITY_REQ_2: src/services/deadStockService.js — Configurable decay with calculateDecay()
+COMPLEXITY_REQ_3: Every service function — tenantId filter on all queries

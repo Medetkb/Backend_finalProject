@@ -1,0 +1,119 @@
+================================================================================
+LEANSTOCK — PHYSICAL PROJECT STRUCTURE
+Version 1.0 | May 2026
+================================================================================
+
+leanstock/
+├── src/
+│   ├── server.js                  # Entry point: loads .env, validates env, starts HTTP
+│   ├── app.js                     # Express app: middleware stack + route mounting
+│   │
+│   ├── config/
+│   │   ├── database.js            # PrismaClient singleton; disconnects on SIGTERM
+│   │   ├── redis.js               # ioredis client + Redlock instance for dist locks
+│   │   └── env.js                 # Zod-validated env vars; process.exit(1) if invalid
+│   │
+│   ├── controllers/
+│   │   ├── authController.js      # HTTP layer for register/login/logout/refresh
+│   │   ├── productController.js   # HTTP layer for product CRUD + cursor pagination
+│   │   ├── transferController.js  # HTTP layer for transfer create/complete/cancel
+│   │   └── tenantController.js    # HTTP layer for tenant CRUD (SuperAdmin only)
+│   │
+│   ├── middleware/
+│   │   ├── auth.js                # Verifies Bearer JWT; attaches req.user + req.tenantId
+│   │   ├── rbac.js                # requireRole(...roles) factory; returns 403 on mismatch
+│   │   ├── rateLimiter.js         # Redis sliding-window per-IP; 429 when exceeded
+│   │   ├── tenantIsolation.js     # Ensures req.tenantId present; enforces tenant scope
+│   │   └── errorHandler.js        # Centralized error → standard JSON HTTP response
+│   │
+│   ├── routes/
+│   │   ├── auth.routes.js         # POST /auth/register|login|logout|refresh
+│   │   ├── product.routes.js      # GET|POST /products, GET|PUT|DELETE /products/:id
+│   │   ├── transfer.routes.js     # POST /transfers, GET /transfers, PATCH /:id/complete
+│   │   └── tenant.routes.js       # GET|POST /tenants, GET|PATCH /tenants/:id
+│   │
+│   ├── services/
+│   │   ├── authService.js         # Register, login, logout, refresh token rotation
+│   │   ├── productService.js      # CRUD with tenant filter + keyset pagination
+│   │   ├── transferService.js     # Redlock + Prisma $transaction for atomic transfers
+│   │   └── deadStockService.js    # calculateDecay() + batch applyDecay() per tenant
+│   │
+│   ├── jobs/
+│   │   └── deadStockDecay.js      # node-cron "0 * * * *"; calls deadStockService
+│   │
+│   ├── validators/
+│   │   ├── authValidator.js       # Zod: RegisterInput, LoginInput schemas
+│   │   ├── productValidator.js    # Zod: CreateProductInput, UpdateProductInput
+│   │   └── transferValidator.js   # Zod: CreateTransferInput with items array
+│   │
+│   └── utils/
+│       ├── asyncHandler.js        # (fn) => (req, res, next) — catches async errors
+│       ├── apiResponse.js         # success(res,data,status) / error(res,msg,code,status)
+│       ├── jwtUtils.js            # signAccessToken / signRefreshToken / verifyToken
+│       ├── AppError.js            # class AppError extends Error { statusCode, code }
+│       └── pagination.js          # encodeCursor(id,ts) → base64; decodeCursor → {id,ts}
+│
+├── prisma/
+│   ├── schema.prisma              # DB schema: all models, enums, relations, indexes
+│   └── migrations/                # Auto-generated SQL migration history (commit these)
+│
+├── tests/
+│   ├── setup.js                   # Sets all process.env before modules are loaded
+│   ├── unit/
+│   │   ├── deadStock.test.js      # calculateDecay() formula unit tests
+│   │   └── pagination.test.js     # encodeCursor / decodeCursor round-trip tests
+│   └── integration/
+│       ├── auth.test.js           # Register, login, RBAC, rate limit (hits real DB)
+│       ├── transfer.test.js       # Atomic transfer, oversell prevention (hits real DB)
+│       └── product.test.js        # CRUD, tenant isolation, cursor pagination
+│
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # Lint + test + Docker build on every push to main
+│
+├── docker-compose.yml             # PostgreSQL 15 + Redis 7 with named volumes
+├── .env                           # Local development secrets (git-ignored)
+├── .env.example                   # Template: all required keys, safe placeholder values
+├── jest.config.js                 # testEnvironment: node, timeout: 30000, setupFiles
+├── package.json                   # npm scripts: dev, start, test, migrate, lint
+└── README.md                      # Setup guide, architecture decisions, API overview
+
+================================================================================
+FOLDER PURPOSE SUMMARY
+================================================================================
+
+src/config/       — All external connections (DB, Redis) and env validation.
+                    Import these once at startup; reuse the singleton instances.
+
+src/controllers/  — Thin HTTP layer only. Parse request → call service →
+                    send response. No business logic here.
+
+src/middleware/   — Cross-cutting concerns applied to every request or route group:
+                    authentication, authorization, rate limiting, error handling.
+
+src/routes/       — Express Router definitions that wire URLs to middleware
+                    chains and controllers. No logic; just wiring.
+
+src/services/     — All business logic. Can be unit-tested without HTTP.
+                    Accepts plain JS objects; returns plain JS objects.
+
+src/jobs/         — Background scheduled tasks (cron). Calls services; does
+                    not accept HTTP requests.
+
+src/validators/   — Zod schemas for request body validation. Imported by
+                    controllers before calling services.
+
+src/utils/        — Pure utility functions with no side effects. Importable
+                    anywhere without circular dependency risk.
+
+prisma/           — Database schema and migration history. The schema.prisma
+                    file is the single source of truth for the data model.
+
+tests/unit/       — Pure function tests. No I/O, no mocks needed.
+                    Fast: all tests complete in <1 second.
+
+tests/integration/— Full request-response cycle tests using supertest.
+                    Hit real PostgreSQL and Redis. Slower but catch real bugs.
+
+.github/workflows/— CI definition. Must stay green on main branch.
+                    Docker build verifies the app is containerizable.
